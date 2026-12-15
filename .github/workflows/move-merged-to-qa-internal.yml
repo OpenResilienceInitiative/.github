@@ -42,7 +42,7 @@ jobs:
         working-directory: .github/scripts
         run: |
           python -m py_compile qa_internal_mover.py test_qa_internal_mover.py
-          python -m unittest -v test_qa_internal_mover
+          python -m unittest -v test_qa_internal_mover test_release_routing test_ownership
   move:
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -54,13 +54,21 @@ jobs:
           python-version: "3.12"
       - name: Unit tests
         working-directory: .github/scripts
-        run: python -m unittest -v test_qa_internal_mover
+        run: python -m unittest -v test_qa_internal_mover test_release_routing test_ownership
+      - name: Add known issue authors
+        working-directory: .github/scripts
+        env:
+          GH_TOKEN: ${{ secrets.ORISO_PROJECT_AUTOMATION_TOKEN }}
+          DRY_RUN: ${{ (vars.ORISO_OWNER_WRITES != 'enabled' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) && 'true' || 'false' }}
+        run: python issue_ownership.py
       - name: Move tickets
+        if: success()
         working-directory: .github/scripts
         env:
           # GITHUB_TOKEN cannot write org projects: fine-grained token with
           # org Projects read/write, repo Issues + Pull requests read/write.
           GH_TOKEN: ${{ secrets.ORISO_PROJECT_AUTOMATION_TOKEN }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          ORISO_RELEASE_WINDOWS: ${{ vars.ORISO_RELEASE_WINDOWS }}
+          DRY_RUN: ${{ (vars.ORISO_QA_WRITES != 'enabled' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) && 'true' || 'false' }}
           LOOKBACK_HOURS: ${{ inputs.lookback_hours || '3' }}
         run: python qa_internal_mover.py
