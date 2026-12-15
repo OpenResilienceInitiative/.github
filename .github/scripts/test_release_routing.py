@@ -51,7 +51,7 @@ class Routes(unittest.TestCase):
     @patch.object(m, "rest")
     @patch.object(m, "gql")
     def test_replaces_all_and_verifies_before_qa(self, api, rest):
-        api.side_effect = [{"updateIssueFieldValue": {"issue": {"issueFieldValues": fields(["a"])}}}, {}]
+        api.side_effect = [{"setIssueFieldValue": {"issue": {"issueFieldValues": fields(["a"])}}}, {}]
         self.run_move()
         self.assertEqual(api.call_args_list[0].kwargs["options"], ["a"])
         self.assertIn("updateProjectV2ItemFieldValue", api.call_args_list[1].args[0])
@@ -60,7 +60,7 @@ class Routes(unittest.TestCase):
     @patch.object(m, "DRY_RUN", False)
     @patch.object(m, "gql")
     def test_failed_readback_never_advances(self, api):
-        api.return_value = {"updateIssueFieldValue": {"issue": {"issueFieldValues": fields(["a","b"])}}}
+        api.return_value = {"setIssueFieldValue": {"issue": {"issueFieldValues": fields(["a","b"])}}}
         with self.assertRaises(RuntimeError):
             self.run_move()
         api.assert_called_once()
@@ -108,3 +108,17 @@ class Routes(unittest.TestCase):
     def test_agent_cannot_supply_a_human_approval(self):
         with patch.object(m, "ACTIVE_PEOPLE", {"kiodreambau"}):
             self.assertFalse(m.is_human(user("kiodreambau")))
+
+class DeliveryMarker(unittest.TestCase):
+    def test_exact_complete_line(self):
+        self.assertEqual(m.delivery_refs("QA-ready: ORISO-Admin#42", ORG, REPO),
+                         [(ORG, "ORISO-Admin", 42)])
+        for body in ["Refs #42", "> QA-ready: ORISO-Admin#42", "QA-ready: ORISO-Admin#42 pending",
+                     "QA-ready: other/repo#42", "QA-ready: ORISO-Admin#42, #43"]:
+            self.assertEqual(m.delivery_refs(body, ORG, REPO), [])
+
+    @patch.object(m, "gql")
+    def test_empty_field_upsert(self, api):
+        api.return_value = {"setIssueFieldValue":{"issue":{"issueFieldValues":fields(["a"])}}}
+        m.replace_release({"id":"item","issueFieldValues":fields([])}, "a")
+        self.assertIn("setIssueFieldValue", api.call_args.args[0])

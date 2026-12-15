@@ -4,7 +4,7 @@ A tester needs one release and one place to look. The job runs every 20 minutes 
 
 ## When to move a ticket
 
-Use a closing reference such as `Closes #123` only for complete work. `Refs #123` and `Part of #123` appear in the run summary for a person to check. A partial reference cannot establish delivery. If several services are involved, keep the same issue and list each remaining change in its checklist.
+For a complete delivery that must stay open for acceptance, put `QA-ready: ORISO-Admin#123` on its own line with the actual repository and issue number. Use a closing reference such as `Closes #123` only for complete work. `Refs #123` and `Part of #123` appear in the run summary for a person to check. A partial reference cannot establish delivery. If several services are involved, keep the same issue and list each remaining change in its checklist.
 
 The issue needs an owner. A listed independent human must have approved the merged revision. An unresolved change request, missing evidence or an open linked PR prevents a move. Kio is an automation identity. It cannot provide the required human approval. Cancelled and duplicate issues, held cards and cards already in QA or Done stay where they are.
 
@@ -25,3 +25,7 @@ Variable after validation only: ORISO_QA_WRITES=enabled
 ```
 
 The action deliberately excludes exploratory branches. A manually edited future ticket keeps its plan until delivery. Choosing multiple releases by hand remains possible outside this job.
+
+## Issue ownership
+
+The scheduled run also checks open issues created within three hours in ORISO repositories and .github. It adds known team authors without replacing existing assignees. Kio maps to Storypapst. Unknown authors stay unassigned unless someone already owns the issue. Add implementers when they take over. Preview this independently before setting `ORISO_OWNER_WRITES` to `enabled`. Manual preview overrides both switches. An ownership failure stops that run before QA moves.

@@ -42,7 +42,7 @@ BOT_LOGINS = {"coderabbitai", "chatgpt-codex-connector", "copilot-pull-request-r
 # Active roster (oriso-delivery reviewer routing). People who left stay in the
 # history but must never be assigned or asked to review.
 ACTIVE_PEOPLE = {p.strip().lower() for p in os.environ.get(
-    "ACTIVE_PEOPLE", "shazia-k,Shirloin,Hassan9215,shanzaeimran,nikunjdecyb,Storypapst").split(",") if p.strip()}
+    "ACTIVE_PEOPLE", "shazia-k,Shirloin,Hassan9215,dave-andrew").split(",") if p.strip()}
 MARKER = "<!-- oriso-qa-auto-move:{pr} -->"
 
 CLOSING_RE = re.compile(
@@ -119,9 +119,9 @@ issueFieldValues(first: 40) {
 """
 SET_RELEASE = """
 mutation($issue: ID!, $field: ID!, $options: [ID!]!) {
-  updateIssueFieldValue(input: {issueId: $issue, issueField: {
+  setIssueFieldValue(input: {issueId: $issue, issueFields: [{
     fieldId: $field, multiSelectOptionIds: $options
-  }}) { issue { %s } }
+  }]}) { issue { %s } }
 }""" % FIELD_SELECTION
 
 
@@ -150,7 +150,7 @@ def selection(record):
 
 def replace_release(issue, wanted):
     result = gql(SET_RELEASE, issue=issue["id"], field=RELEASE_FIELD, options=[wanted])
-    if selection(result["updateIssueFieldValue"]["issue"]) != [wanted]:
+    if selection(result["setIssueFieldValue"]["issue"]) != [wanted]:
         raise RuntimeError("Release verification failed, QA not advanced")
 
 
@@ -238,6 +238,16 @@ def pick_reviewer(pr):
 
 
 
+def delivery_refs(body, org, repo):
+    """Allow an explicit QA handoff without closing the issue on merge."""
+    refs = parse_closing_refs(body, org, repo)
+    for name, number in re.findall(r"(?m)^QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)\r?$", body or ""):
+        ref = (org, name, int(number))
+        if ref not in refs:
+            refs.append(ref)
+    return refs
+
+
 def process(pr, project, log):
     owner, repo = pr["repository"]["owner"]["login"], pr["repository"]["name"]
     pr_ref = f"{repo}#{pr['number']}"
@@ -245,7 +255,7 @@ def process(pr, project, log):
     if pr.get("lastEditedAt") and pr["lastEditedAt"] > pr["mergedAt"]:
         log(f"- {pr_ref}: description edited after the merge, skipped (move the ticket by hand)")
         return
-    refs = parse_closing_refs(pr["body"], ORG, repo) if owner.lower() == ORG.lower() else []
+    refs = delivery_refs(pr["body"], ORG, repo) if owner.lower() == ORG.lower() else []
     partial = re.sub(r"(?i)\b(?:refs?|part of)\b", "Closes", pr["body"] or "")
     for ref in parse_closing_refs(partial, ORG, repo):
         if ref not in refs:
