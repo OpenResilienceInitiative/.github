@@ -4,7 +4,7 @@ A tester needs one release and one place to look. The job runs every 20 minutes 
 
 ## When to move a ticket
 
-For a complete delivery that must stay open for acceptance, put `QA-ready: ORISO-Admin#123` on its own line with the actual repository and issue number. Use a closing reference such as `Closes #123` only for complete work. `Refs #123` and `Part of #123` appear in the run summary for a person to check. A partial reference cannot establish delivery. If several services are involved, keep the same issue and list each remaining change in its checklist.
+For a complete delivery that must stay open for acceptance, put `QA-ready: ORISO-Admin#123` on its own line with the actual repository and issue number. Start a line with a closing reference such as `Closes #123` only for complete work when closure is authorised. Exclude examples and comments. `Issue: #123`, `Refs #123` and `Part of #123` appear in the run summary for a person to check. A partial reference cannot establish delivery. If several services are involved, keep the same issue and list each remaining change in its checklist.
 
 The issue needs an owner. A listed independent human must have approved the merged revision. An unresolved change request, missing evidence or an open linked PR prevents a move. Kio is an automation identity. It cannot provide the required human approval. Cancelled and duplicate issues, held cards and cards already in QA or Done stay where they are.
 

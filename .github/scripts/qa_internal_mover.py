@@ -240,6 +240,21 @@ def pick_reviewer(pr):
 
 def delivery_refs(body, org, repo):
     """Allow an explicit QA handoff without closing the issue on merge."""
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", body or "", flags=re.S)
+    lines = []
+    fence = None
+    for line in visible.splitlines():
+        stripped = line.lstrip()
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + ",}", stripped.rstrip()):
+                fence = None
+            continue
+        start = re.match(r"`{3,}|~{3,}", stripped)
+        if start:
+            fence = start.group()
+        elif re.match(r"(?i)^(?:QA-ready:|close[sd]?\b|fix(?:e[sd])?\b|resolve[sd]?\b)", line):
+            lines.append(line)
+    body = "\n".join(lines)
     refs = parse_closing_refs(body, org, repo)
     for name, number in re.findall(r"(?m)^QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)\r?$", body or ""):
         ref = (org, name, int(number))
@@ -256,7 +271,7 @@ def process(pr, project, log):
         log(f"- {pr_ref}: description edited after the merge, skipped (move the ticket by hand)")
         return
     refs = delivery_refs(pr["body"], ORG, repo) if owner.lower() == ORG.lower() else []
-    partial = re.sub(r"(?i)\b(?:refs?|part of)\b", "Closes", pr["body"] or "")
+    partial = re.sub(r"(?i)\b(?:refs?|part of|issue(?=:))\b", "Closes", pr["body"] or "")
     for ref in parse_closing_refs(partial, ORG, repo):
         if ref not in refs:
             log(f"- {pr_ref} -> {ref[1]}#{ref[2]}: partial link, manual review only")

@@ -122,3 +122,17 @@ class DeliveryMarker(unittest.TestCase):
         api.return_value = {"setIssueFieldValue":{"issue":{"issueFieldValues":fields(["a"])}}}
         m.replace_release({"id":"item","issueFieldValues":fields([])}, "a")
         self.assertIn("setIssueFieldValue", api.call_args.args[0])
+
+    def test_examples_are_not_handoffs(self):
+        for body in ["~~~\nQA-ready: ORISO-Admin#42\n~~~", "<!--\nCloses #1\n-->",
+                     "Do not use Closes #1", "> Closes #1", "    Closes #1"]:
+            self.assertEqual(m.delivery_refs(body, ORG, REPO), [])
+
+    def test_issue_prefix_is_manual_only(self):
+        logs = []
+        record = pr(repository={"owner":{"login":ORG}, "name":REPO},
+                    body="Issue: ORISO-Admin#1702.", mergedAt=WINDOW[0])
+        with patch.object(m, "gql") as api:
+            m.process(record, {}, logs.append)
+            api.assert_not_called()
+        self.assertIn("ORISO-Admin#1702: partial link", logs[0])
