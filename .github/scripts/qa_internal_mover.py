@@ -240,27 +240,36 @@ def pick_reviewer(pr):
 
 def delivery_refs(body, org, repo):
     """Allow an explicit QA handoff without closing the issue on merge."""
-    visible = re.sub(r"<!--.*?(?:-->|\Z)", "", body or "", flags=re.S)
-    lines = []
+    refs = []
     fence = None
-    for line in visible.splitlines():
+    comment = False
+    for line in (body or "").splitlines():
         stripped = line.lstrip()
         if fence:
             if re.fullmatch(re.escape(fence[0]) + "{" + str(len(fence)) + ",}", stripped.rstrip()):
                 fence = None
             continue
+        if comment:
+            comment = "-->" not in line or "<!--" in line.rsplit("-->", 1)[-1]
+            continue
         start = re.match(r"`{3,}|~{3,}", stripped)
         if start:
             fence = start.group()
-        elif re.match(r"(?i)^(?:QA-ready:|close[sd]?\b|fix(?:e[sd])?\b|resolve[sd]?\b)", line):
-            lines.append(line)
-    body = "\n".join(lines)
-    closing = "\n".join(line for line in lines if not line.lower().startswith("qa-ready:"))
-    refs = parse_closing_refs(closing, org, repo)
-    for name, number in re.findall(r"(?m)^QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)\r?$", body or ""):
-        ref = (org, name, int(number))
-        if ref not in refs:
-            refs.append(ref)
+            continue
+        if "<!--" in line:
+            comment = "<!--" in line.rsplit("-->", 1)[-1]
+            continue
+        ready = re.fullmatch(r"QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)", line)
+        closing = CLOSING_RE.match(line)
+        if ready:
+            candidates = [(org, ready[1], int(ready[2]))]
+        elif closing:
+            candidates = parse_closing_refs(closing[0], org, repo)
+        else:
+            continue
+        for ref in candidates:
+            if ref not in refs:
+                refs.append(ref)
     return refs
 
 

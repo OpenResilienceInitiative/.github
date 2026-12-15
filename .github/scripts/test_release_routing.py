@@ -136,3 +136,7 @@ class DeliveryMarker(unittest.TestCase):
             m.process(record, {}, logs.append)
             api.assert_not_called()
         self.assertIn("ORISO-Admin#1702: partial link", logs[0])
+
+    def test_examples_cannot_add_or_hide_a_reference(self):
+        body = "~~~\n<!--\n~~~\nCloses #1. Example: `Closes #2`\n<!--\nCloses #3\n-->"
+        self.assertEqual(m.delivery_refs(body, ORG, REPO), [(ORG, REPO, 1)])
