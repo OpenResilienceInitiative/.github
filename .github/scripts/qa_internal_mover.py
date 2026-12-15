@@ -3,7 +3,7 @@
 
 A ticket counts as delivered when a merged PR into `dev` names it with a closing
 keyword (Closes/Fixes/Resolves). "Refs" and "Part of" mean partial work and are
-ignored. Before the move the ticket must have an assignee and the PR a human
+reported for manual review. Before the move the ticket must have an assignee and the PR a human
 reviewer. If either is missing, related PRs remain open, or evidence is incomplete,
 the ticket is left for manual triage. Referenced PRs are a conservative signal,
 not proof that unlinked work is complete.
@@ -15,7 +15,8 @@ Environment:
   STATUS_NAME     default "QA internal"
   BASE_BRANCH     default dev
   LOOKBACK_HOURS  default 3
-  DRY_RUN         "true" prints the plan and writes nothing
+  DRY_RUN         defaults to preview. Only "false" permits writes
+  ORISO_RELEASE_WINDOWS  JSON array of [UTC start, UTC end, release name]
   ACTIVE_PEOPLE   comma list; only these human reviewers are accepted
 """
 import json
@@ -32,12 +33,12 @@ PROJECT_NUMBER = int(os.environ.get("PROJECT_NUMBER", "1"))
 STATUS_NAME = os.environ.get("STATUS_NAME", "QA internal")
 BASE_BRANCH = os.environ.get("BASE_BRANCH", "dev")
 LOOKBACK_HOURS = float(os.environ.get("LOOKBACK_HOURS", "3"))
-DRY_RUN = os.environ.get("DRY_RUN", "false").lower() in ("1", "true", "yes")
+DRY_RUN = os.environ.get("DRY_RUN", "true").lower() != "false"
 
 # Statuses a merge may advance from. On hold, QA and Done are left alone.
 MOVABLE = {None, "Backlog", "Ready", "In progress", "In review"}
 BOT_LOGINS = {"coderabbitai", "chatgpt-codex-connector", "copilot-pull-request-reviewer",
-              "copilot", "github-actions", "dependabot"}
+              "kiodreambau", "copilot", "github-actions", "dependabot"}
 # Active roster (oriso-delivery reviewer routing). People who left stay in the
 # history but must never be assigned or asked to review.
 ACTIVE_PEOPLE = {p.strip().lower() for p in os.environ.get(
@@ -107,6 +108,52 @@ def rest(method, path, payload=None):
     return _request(method, f"{API}{path}", payload)
 
 
+RELEASE_FIELD = "IFMS_kgDOArcqMA"  # ORISO organization issue field, not a project column
+FIELD_SELECTION = """
+issueFieldValues(first: 40) {
+  pageInfo { hasNextPage }
+  nodes { ... on IssueFieldMultiSelectValue {
+    field { ... on IssueFieldMultiSelect { id } } options { id }
+  } }
+}
+"""
+SET_RELEASE = """
+mutation($issue: ID!, $field: ID!, $options: [ID!]!) {
+  updateIssueFieldValue(input: {issueId: $issue, issueField: {
+    fieldId: $field, multiSelectOptionIds: $options
+  }}) { issue { %s } }
+}""" % FIELD_SELECTION
+
+
+def release_at(merged_at, windows, options):
+    """Match the integration window, including its start but excluding its end."""
+    def utc(stamp):
+        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+
+    instant = utc(merged_at)
+    matches = [name for start, end, name in windows if utc(start) <= instant < utc(end)]
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one release window for this merge")
+    selected = [option for option in options if option["name"] == matches[0]]
+    if len(selected) != 1:
+        raise ValueError("Unknown or ambiguous Platform release")
+    return selected[0]
+
+
+def selection(record):
+    values = record["issueFieldValues"]
+    if values["pageInfo"]["hasNextPage"]:
+        raise RuntimeError("Issue field inventory incomplete")
+    return [o["id"] for v in values["nodes"]
+            if (v.get("field") or {}).get("id") == RELEASE_FIELD for o in v["options"]]
+
+
+def replace_release(issue, wanted):
+    result = gql(SET_RELEASE, issue=issue["id"], field=RELEASE_FIELD, options=[wanted])
+    if selection(result["updateIssueFieldValue"]["issue"]) != [wanted]:
+        raise RuntimeError("Release verification failed, QA not advanced")
+
+
 ACTOR = "__typename login"
 
 SEARCH_Q = """
@@ -125,7 +172,7 @@ query($q: String!, $after: String) {
 ISSUE_Q = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) {
-    id number url title
+    id number url title stateReason %(fields)s
     assignees(first: 10) { nodes { %(a)s } }
     comments(last: 100) { pageInfo { hasPreviousPage } nodes { body author { %(a)s } } }
     linkedPullRequests: timelineItems(first: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
@@ -136,10 +183,11 @@ query($owner: String!, $name: String!, $number: Int!) {
       id project { id }
       fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }
   } }
-}""" % {"a": ACTOR}
+}""" % {"a": ACTOR, "fields": FIELD_SELECTION}
 
 PROJECT_Q = """
-query($org: String!, $number: Int!) {
+query($org: String!, $number: Int!, $field: ID!) {
+  release: node(id: $field) { ... on IssueFieldMultiSelect { name options { id name } } }
   organization(login: $org) { projectV2(number: $number) {
     id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } }
 }"""
@@ -198,12 +246,16 @@ def process(pr, project, log):
         log(f"- {pr_ref}: description edited after the merge, skipped (move the ticket by hand)")
         return
     refs = parse_closing_refs(pr["body"], ORG, repo) if owner.lower() == ORG.lower() else []
+    partial = re.sub(r"(?i)\b(?:refs?|part of)\b", "Closes", pr["body"] or "")
+    for ref in parse_closing_refs(partial, ORG, repo):
+        if ref not in refs:
+            log(f"- {pr_ref} -> {ref[1]}#{ref[2]}: partial link, manual review only")
     if not refs:
-        log(f"- {pr_ref}: no `Closes` reference, nothing to move")
+        log(f"- {pr_ref}: no closing reference, nothing to move")
         return
     reviewer, rev_reason, reviewed = pick_reviewer(pr)
     if not reviewer or not reviewed:
-        log(f"- {pr_ref}: no current human review; left for manual review")
+        log(f"- {pr_ref}: no eligible human approval on this revision, manual review only")
         return
     for i_owner, i_repo, number in refs:
         try:
@@ -216,6 +268,12 @@ def process(pr, project, log):
 
 
 def handle_issue(pr, pr_ref, issue, ticket, issue_repo, review, project, log):
+    if not issue:
+        log(f"- {pr_ref} -> {ticket}: issue unavailable, manual review only")
+        return
+    if issue.get("stateReason") in ("DUPLICATE", "NOT_PLANNED"):
+        log(f"- {pr_ref} -> {ticket}: cancelled or duplicate, left alone")
+        return
     marker = MARKER.format(pr=pr_ref)
     comments = issue.get("comments") or {}
     if comments.get("pageInfo", {}).get("hasPreviousPage") is not False:
@@ -251,6 +309,11 @@ def handle_issue(pr, pr_ref, issue, ticket, issue_repo, review, project, log):
     if not assignees or not review[0] or not review[2]:
         log(f"- {pr_ref} -> {ticket}: missing assignee or current human review; left alone")
         return
+    release = release_at(pr["mergedAt"], project["windows"], project["options"])
+    current = selection(issue)
+    wanted = release["id"]
+    previous = [o["name"] for o in project["options"] if o["id"] in current]
+    log(f"- {ticket}: {previous or ['unplanned']} -> only {release['name']}")
     lines = [f"- Assignee: {', '.join(f'`{a}`' for a in assignees)}",
              f"- Reviewer: `{review[0]}`"]
     log(f"- {pr_ref} -> {ticket}: `{status}` -> `{STATUS_NAME}`")
@@ -258,6 +321,8 @@ def handle_issue(pr, pr_ref, issue, ticket, issue_repo, review, project, log):
         log(f"  {line}")
     if DRY_RUN:
         return
+    if current != [wanted]:
+        replace_release(issue, wanted)
     item_id = item["id"] if item else gql(
         "mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p, contentId: $c}) { item { id } } }",
         p=project["id"], c=issue["id"])["addProjectV2ItemById"]["item"]["id"]
@@ -268,19 +333,28 @@ def handle_issue(pr, pr_ref, issue, ticket, issue_repo, review, project, log):
     merged_by = (pr["mergedBy"] or {}).get("login", "unknown")
     body = "\n".join([
         f"Moved to **{STATUS_NAME}**: {pr['url']} was merged into `{BASE_BRANCH}` by `{merged_by}`.",
-        "", *lines, "",
+        f"Platform release: {release['name']}", "", *lines, "",
         f"Test on Dev once the next `{BASE_BRANCH}` image is deployed.", marker])
     rest("POST", f"/repos/{issue_repo[0]}/{issue_repo[1]}/issues/{issue['number']}/comments", {"body": body})
 
 
 def main():
+    if STATUS_NAME != "QA internal" or BASE_BRANCH != "dev":
+        sys.exit("This job only routes dev merges to QA internal")
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is empty: set the ORISO_PROJECT_AUTOMATION_TOKEN secret")
-    proj = gql(PROJECT_Q, org=ORG, number=PROJECT_NUMBER)["organization"]["projectV2"]
+    windows = json.loads(os.environ.get("ORISO_RELEASE_WINDOWS") or "[]")
+    if not windows:
+        sys.exit("Set ORISO_RELEASE_WINDOWS before enabling QA routing. No writes made.")
+    data = gql(PROJECT_Q, org=ORG, number=PROJECT_NUMBER, field=RELEASE_FIELD)
+    if not data["release"] or data["release"]["name"] != "Platform release":
+        sys.exit("Platform release field not accessible. Check organization issue-field access.")
+    proj = data["organization"]["projectV2"]
     option = next((o for o in proj["field"]["options"] if o["name"] == STATUS_NAME), None)
     if not option:
         sys.exit(f"Status option {STATUS_NAME!r} not found on project {PROJECT_NUMBER}")
-    project = {"id": proj["id"], "field_id": proj["field"]["id"], "option_id": option["id"]}
+    project = {"id": proj["id"], "field_id": proj["field"]["id"], "option_id": option["id"],
+               "windows": windows, "options": data["release"]["options"]}
 
     since = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
     out = [f"## Merged into `{BASE_BRANCH}` since {since:%Y-%m-%d %H:%M} UTC" + (" (dry run)" if DRY_RUN else "")]

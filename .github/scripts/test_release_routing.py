@@ -1,0 +1,110 @@
+import unittest
+from unittest.mock import patch
+import qa_internal_mover as m
+from test_qa_internal_mover import issue, pr, user, ORG, REPO
+
+WINDOW = ["2026-12-01T00:00:00Z", "2026-12-16T00:00:00Z", "v2.0.21"]
+NEXT = [WINDOW[1], "2027-01-06T00:00:00Z", "v2.0.22"]
+OPTIONS = [{"name": "v2.0.21", "id": "a"}, {"name": "v2.0.22", "id": "b"}]
+
+
+def fields(ids):
+    return {"pageInfo": {"hasNextPage": False}, "nodes": [
+        {"field": {"id": m.RELEASE_FIELD}, "options": [{"id": i} for i in ids]}]}
+
+
+class Routes(unittest.TestCase):
+    def test_merge_time_not_run_time(self):
+        for stamp, expected in [(WINDOW[0], "a"), (NEXT[0], "b")]:
+            self.assertEqual(m.release_at(stamp, [WINDOW, NEXT], OPTIONS)["id"], expected)
+
+    def test_fail_closed(self):
+        for windows, options in [([], OPTIONS), ([WINDOW, WINDOW], OPTIONS),
+                                 ([WINDOW], []), ([WINDOW], OPTIONS * 2),
+                                 ([NEXT], OPTIONS), ([["bad", NEXT[1], NEXT[2]]], OPTIONS)]:
+            with self.assertRaises(ValueError):
+                m.release_at(WINDOW[0], windows, options)
+
+    def test_partial_reference_is_reported_without_mutation(self):
+        logs = []
+        record = pr(repository={"owner": {"login": ORG}, "name": REPO},
+                    body="Refs #42, #53", mergedAt=WINDOW[0])
+        with patch.object(m, "gql") as api:
+            m.process(record, {}, logs.append)
+            api.assert_not_called()
+        self.assertIn("manual", logs[0])
+        self.assertIn("#42", logs[0])
+
+    def setUp(self):
+        self.record = issue(stateReason=None, assignees={"nodes": [user("old")]},
+            projectItems={"nodes": [{"id": "item", "project": {"id": "p"},
+                           "fieldValueByName": {"name": "In review"}}], "pageInfo": {"hasNextPage": False}},
+            linkedPullRequests={"nodes": [], "pageInfo": {"hasNextPage": False}},
+            issueFieldValues=fields(["b", "c"]))
+        self.project = dict(id="p", field_id="f", option_id="o", windows=[WINDOW], options=OPTIONS)
+
+    def run_move(self):
+        m.handle_issue(pr(mergedAt=WINDOW[0]), "pr", self.record, "ticket", (ORG, REPO),
+                       ("old", "reviewed", True), self.project, lambda _: None)
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "rest")
+    @patch.object(m, "gql")
+    def test_replaces_all_and_verifies_before_qa(self, api, rest):
+        api.side_effect = [{"updateIssueFieldValue": {"issue": {"issueFieldValues": fields(["a"])}}}, {}]
+        self.run_move()
+        self.assertEqual(api.call_args_list[0].kwargs["options"], ["a"])
+        self.assertIn("updateProjectV2ItemFieldValue", api.call_args_list[1].args[0])
+        rest.assert_called_once()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    def test_failed_readback_never_advances(self, api):
+        api.return_value = {"updateIssueFieldValue": {"issue": {"issueFieldValues": fields(["a","b"])}}}
+        with self.assertRaises(RuntimeError):
+            self.run_move()
+        api.assert_called_once()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    def test_cancelled_and_already_tested_unchanged(self, api):
+        for reason in ("DUPLICATE", "NOT_PLANNED"):
+            self.record["stateReason"] = reason
+            self.run_move()
+        self.record["stateReason"] = None
+        self.record["projectItems"]["nodes"][0]["fieldValueByName"]["name"] = "QA external"
+        self.run_move()
+        api.assert_not_called()
+
+    @patch.object(m, "DRY_RUN", True)
+    @patch.object(m, "gql")
+    def test_preview(self, api):
+        self.run_move()
+        api.assert_not_called()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    def test_incomplete_fields_are_not_overwritten(self, api):
+        self.record["issueFieldValues"]["pageInfo"]["hasNextPage"] = True
+        with self.assertRaises(RuntimeError):
+            self.run_move()
+        api.assert_not_called()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    def test_missing_window_cannot_move_a_ticket(self, api):
+        self.project["windows"] = []
+        with self.assertRaises(ValueError):
+            self.run_move()
+        api.assert_not_called()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    def test_retry_after_success_is_a_noop(self, api):
+        self.record["projectItems"]["nodes"][0]["fieldValueByName"]["name"] = "QA internal"
+        self.run_move()
+        api.assert_not_called()
+
+    def test_agent_cannot_supply_a_human_approval(self):
+        with patch.object(m, "ACTIVE_PEOPLE", {"kiodreambau"}):
+            self.assertFalse(m.is_human(user("kiodreambau")))

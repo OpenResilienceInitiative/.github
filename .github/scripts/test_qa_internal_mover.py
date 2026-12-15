@@ -115,10 +115,12 @@ class FailClosedMoves(unittest.TestCase):
 
     def test_reviewed_assigned_single_pr_can_move(self):
         record = issue(id='issue', number=2, assignees={'nodes': [user('old')]}, projectItems={'nodes': [{'id': 'item', 'project': {'id': 'p'}, 'fieldValueByName': {'name': 'In review'}}], 'pageInfo': {'hasNextPage': False}}, linkedPullRequests={'nodes': [{'source': {'__typename': 'PullRequest', 'state': 'MERGED'}}], 'pageInfo': {'hasNextPage': False}})
+        from test_release_routing import WINDOW, OPTIONS, fields
+        record["issueFieldValues"] = fields(["a"])
         with patch('qa_internal_mover.gql') as gql, patch('qa_internal_mover.rest') as rest, patch('qa_internal_mover.DRY_RUN', False):
             gql.return_value = {'addProjectV2ItemById': {'item': {'id': 'project-item'}}, 'updateProjectV2ItemFieldValue': {'projectV2Item': {'id': 'project-item'}}}
             rest.return_value = {'id': 1}
-            handle_issue(pr(url='https://example.invalid/pr/1'), 'ORISO-Frontend#1', record, 'ORISO-Frontend#2', (ORG, REPO), ('shazia-k', 'reviewed', True), {'id': 'p', 'field_id': 'f', 'option_id': 'o'}, lambda _: None)
+            handle_issue(pr(mergedAt=WINDOW[0], url='https://example.invalid/pr/1'), 'ORISO-Frontend#1', record, 'ORISO-Frontend#2', (ORG, REPO), ('shazia-k', 'reviewed', True), {'id': 'p', 'field_id': 'f', 'option_id': 'o', 'windows': [WINDOW], 'options': OPTIONS}, lambda _: None)
             gql.assert_called_once()
             rest.assert_called_once()
 
