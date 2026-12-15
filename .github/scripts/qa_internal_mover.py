@@ -255,7 +255,8 @@ def delivery_refs(body, org, repo):
         elif re.match(r"(?i)^(?:QA-ready:|close[sd]?\b|fix(?:e[sd])?\b|resolve[sd]?\b)", line):
             lines.append(line)
     body = "\n".join(lines)
-    refs = parse_closing_refs(body, org, repo)
+    closing = "\n".join(line for line in lines if not line.lower().startswith("qa-ready:"))
+    refs = parse_closing_refs(closing, org, repo)
     for name, number in re.findall(r"(?m)^QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)\r?$", body or ""):
         ref = (org, name, int(number))
         if ref not in refs:

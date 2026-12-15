@@ -114,7 +114,7 @@ class DeliveryMarker(unittest.TestCase):
         self.assertEqual(m.delivery_refs("QA-ready: ORISO-Admin#42", ORG, REPO),
                          [(ORG, "ORISO-Admin", 42)])
         for body in ["Refs #42", "> QA-ready: ORISO-Admin#42", "QA-ready: ORISO-Admin#42 pending",
-                     "QA-ready: other/repo#42", "QA-ready: ORISO-Admin#42, #43"]:
+                     "QA-ready: other/repo#42", "QA-ready: missing, Closes #1", "QA-ready: ORISO-Admin#42, #43"]:
             self.assertEqual(m.delivery_refs(body, ORG, REPO), [])
 
     @patch.object(m, "gql")
