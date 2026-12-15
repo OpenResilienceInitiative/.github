@@ -189,7 +189,7 @@ PROJECT_Q = """
 query($org: String!, $number: Int!, $field: ID!) {
   release: node(id: $field) { ... on IssueFieldMultiSelect { name options { id name } } }
   organization(login: $org) { projectV2(number: $number) {
-    id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } }
+    id viewerCanUpdate field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } }
 }"""
 
 
@@ -363,16 +363,42 @@ def handle_issue(pr, pr_ref, issue, ticket, issue_repo, review, project, log):
     item_id = item["id"] if item else gql(
         "mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p, contentId: $c}) { item { id } } }",
         p=project["id"], c=issue["id"])["addProjectV2ItemById"]["item"]["id"]
-    gql("""mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) {
+    changed = gql("""mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) {
       updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,
-        value: {singleSelectOptionId: $o}}) { projectV2Item { id } } }""",
+        value: {singleSelectOptionId: $o}}) { projectV2Item {
+          id fieldValueByName(name: "Status") {
+            ... on ProjectV2ItemFieldSingleSelectValue { optionId }
+          }
+        } } }""",
         p=project["id"], i=item_id, f=project["field_id"], o=project["option_id"])
+    updated = changed["updateProjectV2ItemFieldValue"]["projectV2Item"]
+    if (updated.get("fieldValueByName") or {}).get("optionId") != project["option_id"]:
+        raise RuntimeError("Status verification failed. Check the board before retrying.")
     merged_by = (pr["mergedBy"] or {}).get("login", "unknown")
     body = "\n".join([
         f"Moved to **{STATUS_NAME}**: {pr['url']} was merged into `{BASE_BRANCH}` by `{merged_by}`.",
         f"Platform release: {release['name']}", "", *lines, "",
         f"Test on Dev once the next `{BASE_BRANCH}` image is deployed.", marker])
     rest("POST", f"/repos/{issue_repo[0]}/{issue_repo[1]}/issues/{issue['number']}/comments", {"body": body})
+
+
+def validate_windows(windows, options):
+    if not isinstance(windows, list) or not windows:
+        raise ValueError("Missing ORISO_RELEASE_WINDOWS")
+    for start, end, _ in windows:
+        datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ")
+        if start >= end:
+            raise ValueError("Integration window must end after it starts")
+        release_at(start, windows, options)
+
+
+def check_access(project, dry_run):
+    if not project:
+        raise RuntimeError("Roadmap is unavailable to the automation credential")
+    if not project.get("viewerCanUpdate"):
+        if not dry_run:
+            raise RuntimeError("Automation credential cannot update the Roadmap")
+        print("::warning::Roadmap is read-only for this credential. Keep writes disabled.")
 
 
 def main():
@@ -387,6 +413,8 @@ def main():
     if not data["release"] or data["release"]["name"] != "Platform release":
         sys.exit("Platform release field not accessible. Check organization issue-field access.")
     proj = data["organization"]["projectV2"]
+    check_access(proj, DRY_RUN)
+    validate_windows(windows, data["release"]["options"])
     option = next((o for o in proj["field"]["options"] if o["name"] == STATUS_NAME), None)
     if not option:
         sys.exit(f"Status option {STATUS_NAME!r} not found on project {PROJECT_NUMBER}")

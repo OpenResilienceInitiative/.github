@@ -51,11 +51,21 @@ class Routes(unittest.TestCase):
     @patch.object(m, "rest")
     @patch.object(m, "gql")
     def test_replaces_all_and_verifies_before_qa(self, api, rest):
-        api.side_effect = [{"setIssueFieldValue": {"issue": {"issueFieldValues": fields(["a"])}}}, {}]
+        api.side_effect = [{"setIssueFieldValue": {"issue": {"issueFieldValues": fields(["a"])}}}, {"updateProjectV2ItemFieldValue":{"projectV2Item":{"fieldValueByName":{"optionId":"o"}}}}]
         self.run_move()
         self.assertEqual(api.call_args_list[0].kwargs["options"], ["a"])
         self.assertIn("updateProjectV2ItemFieldValue", api.call_args_list[1].args[0])
         rest.assert_called_once()
+
+    @patch.object(m, "DRY_RUN", False)
+    @patch.object(m, "gql")
+    @patch.object(m, "rest")
+    def test_wrong_status_cannot_announce_success(self, rest, api):
+        self.record["issueFieldValues"] = fields(["a"])
+        api.return_value = {"updateProjectV2ItemFieldValue":{"projectV2Item":{"fieldValueByName":None}}}
+        with self.assertRaisesRegex(RuntimeError, "Status verification"):
+            self.run_move()
+        rest.assert_not_called()
 
     @patch.object(m, "DRY_RUN", False)
     @patch.object(m, "gql")
@@ -145,3 +155,17 @@ class DeliveryMarker(unittest.TestCase):
         for literal in ["`<!--`", "``<!--``"]:
             self.assertEqual(m.delivery_refs("Example " + literal + "\nCloses #1", ORG, REPO),
                              [(ORG, REPO, 1)])
+
+class SetupChecks(unittest.TestCase):
+    def test_validate_all_windows_before_writes(self):
+        for windows in ([], [WINDOW, WINDOW], [WINDOW, [NEXT[0],NEXT[1],"unknown"]],
+                        [[WINDOW[1],WINDOW[0],WINDOW[2]]]):
+            with self.assertRaises(ValueError):
+                m.validate_windows(windows, OPTIONS)
+        m.validate_windows([NEXT,WINDOW], OPTIONS)
+
+    def test_preview_reports_access_without_requiring_write_access(self):
+        with self.assertRaises(RuntimeError):
+            m.check_access({"viewerCanUpdate":False}, False)
+        m.check_access({"viewerCanUpdate":False}, True)
+        m.check_access({"viewerCanUpdate":True}, False)

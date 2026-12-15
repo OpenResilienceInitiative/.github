@@ -2,6 +2,12 @@
 
 A tester needs one release and one place to look. The job runs every 20 minutes in the organisation repository and searches for merges into dev over the last three hours. It does not deploy software, promote a ticket past internal QA or change the project's field type.
 
+## Example for the QA team
+
+Imagine a calendar change planned for v2.0.22. The backend merges first while the screen is still under review. The card stays in place. Once the final reviewed change reaches dev during the approved v2.0.21 integration window and is explicitly marked complete, the job replaces the planned version with v2.0.21 and moves the issue to QA internal. A tester still has to check the deployed build. Client acceptance stays with the client.
+
+The job checks project access, validates the configured windows and checks GitHub’s response before posting a successful handoff. Preview mode can report read-only access. A preview alone cannot prove that the credential will be able to write issue fields.
+
 ## When to move a ticket
 
 For a complete delivery that must stay open for acceptance, put `QA-ready: ORISO-Admin#123` on its own line with the actual repository and issue number. Start a line with a closing reference such as `Closes #123` only for complete work when closure is authorised. Exclude examples and comments. `Issue: #123`, `Refs #123` and `Part of #123` appear in the run summary for a person to check. A partial reference cannot establish delivery. If several services are involved, keep the same issue and list each remaining change in its checklist.
