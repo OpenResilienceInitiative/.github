@@ -256,8 +256,10 @@ def delivery_refs(body, org, repo):
         if start:
             fence = start.group()
             continue
-        if "<!--" in line:
-            comment = "<!--" in line.rsplit("-->", 1)[-1]
+        # Mask inline literals only when checking for a comment opener.
+        markup = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", " ", line)
+        if "<!--" in markup:
+            comment = "<!--" in markup.rsplit("-->", 1)[-1]
             continue
         ready = re.fullmatch(r"QA-ready: (ORISO-[\w.-]+)#([1-9]\d*)", line)
         closing = CLOSING_RE.match(line)

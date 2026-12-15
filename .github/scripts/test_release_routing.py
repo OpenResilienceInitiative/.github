@@ -140,3 +140,8 @@ class DeliveryMarker(unittest.TestCase):
     def test_examples_cannot_add_or_hide_a_reference(self):
         body = "~~~\n<!--\n~~~\nCloses #1. Example: `Closes #2`\n<!--\nCloses #3\n-->"
         self.assertEqual(m.delivery_refs(body, ORG, REPO), [(ORG, REPO, 1)])
+
+    def test_literal_comment_inside_inline_code(self):
+        for literal in ["`<!--`", "``<!--``"]:
+            self.assertEqual(m.delivery_refs("Example " + literal + "\nCloses #1", ORG, REPO),
+                             [(ORG, REPO, 1)])
